@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { Helmet } from "react-helmet";
 import DeckScreen from "../components/DeckScreen";
 import Seo, { SITE } from "../components/Seo";
 import { SiteHeader, SiteFooter, StoreBadges } from "../components/SiteChrome";
@@ -13,7 +12,6 @@ import { STEPS, QA, CITY_PAGES } from "../lib/faq";
 import { T, font } from "../lib/card";
 import { useCityFeed, railCards, plansCount } from "../lib/feed";
 
-const GA_ID = "G-XTYRTQY6R7";
 
 const JSON_LD = {
   "@context": "https://schema.org",
@@ -206,10 +204,6 @@ export default function HomePage() {
     <div className="aurora" style={{ minHeight: "100dvh", background: T.bg, color: T.high, fontFamily: font }}>
       <Seo title="Tandem: things to do with friends in Bengaluru, Mumbai and more" path="/" jsonLd={JSON_LD}
         description="Swipe on concerts, comedy, treks and food walks near you. When a friend wants the same plan, Tandem matches you. Free on iOS and Android." />
-      <Helmet>
-        <script async src={`https://www.googletagmanager.com/gtag/js?id=${GA_ID}`}></script>
-        <script>{`window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','${GA_ID}');`}</script>
-      </Helmet>
 
       <main className="page">
         <SiteHeader city={city} onCity={setCity} />

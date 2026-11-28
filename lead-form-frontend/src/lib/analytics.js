@@ -5,6 +5,7 @@ const POSTHOG_HOST = (import.meta.env.VITE_POSTHOG_HOST || "https://eu.i.posthog
 const SENTRY_DSN = import.meta.env.VITE_SENTRY_DSN || "";
 const FIRST_TOUCH_KEY = "tdm.first_touch"; // handoff "What the browser stores"
 const PIXEL_ID = "1522341666207458";
+const GA_ID = "G-XTYRTQY6R7"; // Google Analytics 4 (from the old landing page)
 const UTM = ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"];
 
 const prerender = () => new URLSearchParams(window.location.search).has("prerender");
@@ -54,6 +55,16 @@ function loadPostHog() {
   loadScript(`${POSTHOG_HOST.replace(".i.posthog.com", "-assets.i.posthog.com")}/static/array.js`);
 }
 
+// GA4: page views, including in-app navigation (GA's enhanced measurement follows browser history changes)
+function loadGA() {
+  if (window.gtag) return;
+  window.dataLayer = window.dataLayer || [];
+  window.gtag = function () { window.dataLayer.push(arguments); }; // gtag needs the arguments object, not an array
+  window.gtag("js", new Date());
+  window.gtag("config", GA_ID);
+  loadScript(`https://www.googletagmanager.com/gtag/js?id=${GA_ID}`, false);
+}
+
 /** At boot, before rendering. Skipped in the prerender snapshot, so it never counts a visit or ships a script. */
 export function initAnalytics() {
   if (typeof window === "undefined" || prerender()) return;
@@ -68,6 +79,7 @@ export function initAnalytics() {
     } catch { /* bad DSN: no Sentry */ }
   }
   // Production only for now (decided 29 Nov 2026: no demo data yet). To send demo too, change to: ENV
+  if (ENV === "prod") loadGA(); // GA4 on every page, production only (not demo, localhost or the prerender)
   if (POSTHOG_KEY && ENV === "prod") {
     loadPostHog();
     window.posthog.register({ source: "website", env: ENV }); // on every web event, for filters and breakdowns
