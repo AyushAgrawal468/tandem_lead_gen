@@ -35,7 +35,7 @@ function loadScript(src, cors = true) {
 
 // Which site sent an event: one PostHog project holds app, backend and web data, so web events are named
 // "website_<env>_<event>" (website_prod_swiped, website_demo_swiped) and carry source/env properties too.
-// Local dev sends nothing.
+// Local dev sends nothing, and demo is off for now (see initAnalytics).
 const ENV = (() => {
   if (typeof window === "undefined") return null;
   const h = window.location.hostname;
@@ -67,7 +67,8 @@ export function initAnalytics() {
       loadScript(`https://${cdn}/${dsn.username}.min.js`);
     } catch { /* bad DSN: no Sentry */ }
   }
-  if (POSTHOG_KEY && ENV) {
+  // Production only for now (decided 29 Nov 2026: no demo data yet). To send demo too, change to: ENV
+  if (POSTHOG_KEY && ENV === "prod") {
     loadPostHog();
     window.posthog.register({ source: "website", env: ENV }); // on every web event, for filters and breakdowns
   }
