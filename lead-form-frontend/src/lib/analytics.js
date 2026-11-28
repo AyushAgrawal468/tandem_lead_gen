@@ -33,6 +33,16 @@ function loadScript(src, cors = true) {
   document.head.appendChild(s);
 }
 
+// Which site sent an event: one PostHog project holds app, backend and web data, so web events are named
+// "website_<env>_<event>" (website_prod_swiped, website_demo_swiped) and carry source/env properties too.
+// Local dev sends nothing.
+const ENV = (() => {
+  if (typeof window === "undefined") return null;
+  const h = window.location.hostname;
+  return h === "tandem.it.com" || h === "www.tandem.it.com" ? "prod" : h.startsWith("demo.") ? "demo" : null;
+})();
+const PREFIX = ENV ? `website_${ENV}_` : "";
+
 // PostHog's async snippet: a stub that queues calls until array.js loads, so no early event is lost
 function loadPostHog() {
   if (window.posthog?.__SV) return;
@@ -57,7 +67,10 @@ export function initAnalytics() {
       loadScript(`https://${cdn}/${dsn.username}.min.js`);
     } catch { /* bad DSN: no Sentry */ }
   }
-  if (POSTHOG_KEY && !window.location.hostname.startsWith("demo.")) loadPostHog(); // no demo data in PostHog
+  if (POSTHOG_KEY && ENV) {
+    loadPostHog();
+    window.posthog.register({ source: "website", env: ENV }); // on every web event, for filters and breakdowns
+  }
   const q = new URLSearchParams(window.location.search), ua = navigator.userAgent;
   track("link_opened", {
     route: window.location.pathname, ...Object.fromEntries(UTM.map((k) => [k, q.get(k)]).filter(([, v]) => v)),
@@ -86,7 +99,7 @@ const PIXEL = { otp_verified: ["track", "CompleteRegistration"], waitlist_joined
 /** One web event to PostHog, plus its Meta Pixel event if it has one. Never throws. */
 export function track(event, props = {}) {
   try {
-    window.posthog?.capture?.(event, props);
+    if (PREFIX) window.posthog?.capture?.(PREFIX + event, props);
     if (PIXEL[event] && typeof window.fbq === "function") window.fbq(...PIXEL[event]);
   } catch { /* analytics must never break the page */ }
 }
