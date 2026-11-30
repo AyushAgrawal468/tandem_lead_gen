@@ -89,15 +89,16 @@
 }
 
 /* Prevent horizontal scrolling across the app */
+/* clip, not hidden: hidden makes these scroll containers, which breaks the sticky header */
 html,
 body {
   max-width: 100%;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 #root,
 body > div {
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 :root {
@@ -412,3 +413,110 @@ button.waitlist-join-btn:focus {
   }
 }
 
+
+/* Web swipe deck (design brief section 5): card fades in, details page slides in from the right */
+@keyframes deckIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes detailsIn {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  @keyframes detailsIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+}
+
+/* Phone sheet (design brief section 5): slides up on phones, scales in on desktop; wrong code shakes */
+.sheet-in { animation: sheetUp 0.25s cubic-bezier(0.2, 0.8, 0.2, 1); }
+@media (min-width: 768px) { .sheet-in { animation: sheetPop 0.2s cubic-bezier(0.2, 0.8, 0.2, 1); } }
+@keyframes sheetUp { from { transform: translateY(100%); } to { transform: translateY(0); } }
+@keyframes sheetPop { from { transform: scale(0.96); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+.otp-shake { animation: otpShake 0.3s linear; }
+@keyframes otpShake { 0%, 100% { transform: translateX(0); } 16%, 50%, 83% { transform: translateX(-6px); } 33%, 66% { transform: translateX(6px); } }
+.toast-in { animation: toastIn 0.2s cubic-bezier(0.2, 0.8, 0.2, 1); }
+@keyframes toastIn { from { transform: translateY(8px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .sheet-in, .toast-in { animation: deckIn 0.2s; }
+  .otp-shake { animation: none; }
+}
+
+/* Match screen (design brief: the one showpiece, 600 ms) and the Open-in-browser arrow nudge */
+.match-left { animation: matchLeft 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.match-right { animation: matchRight 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.match-text { animation: deckIn 0.2s 0.4s both; }
+.match-burst { position: absolute; left: 50%; top: 190px; width: 220px; height: 220px; margin: -110px 0 0 -110px; border-radius: 50%;
+  background: radial-gradient(circle, rgba(0,255,200,0.55) 0%, rgba(0,255,200,0) 70%); animation: matchBurst 0.6s 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@keyframes matchLeft { from { transform: translateX(-160px) rotate(-18deg); opacity: 0; } to { transform: rotate(-9deg); opacity: 1; } }
+@keyframes matchRight { from { transform: translateX(160px) rotate(16deg); opacity: 0; } to { transform: rotate(8deg); opacity: 1; } }
+@keyframes matchBurst { from { transform: scale(0); opacity: 1; } 70% { transform: scale(1.2); opacity: 0.9; } to { transform: scale(1.2); opacity: 0; } }
+.oib-nudge { animation: oibNudge 0.25s ease-in-out 4 alternate; }
+@keyframes oibNudge { from { transform: translate(0, 0); } to { transform: translate(4px, -4px); } }
+@media (prefers-reduced-motion: reduce) {
+  .match-left { animation: deckIn 0.2s both; transform: rotate(-9deg); }
+  .match-right { animation: deckIn 0.2s both; transform: rotate(8deg); }
+  .match-text { animation: deckIn 0.2s both; }
+  .match-burst { display: none; }
+  .oib-nudge { animation: none; }
+}
+
+/* ---------- Site look (matches the app: header glow, wide headlines, pill buttons) ---------- */
+
+/* Page glow (handoff tokens): mint top-left, purple top-right, on every page root */
+.aurora { position: relative; isolation: isolate; }
+.aurora::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 420px; z-index: -1; pointer-events: none;
+  background:
+    radial-gradient(420px 260px at 10% -60px, var(--mint-10), transparent 70%),
+    radial-gradient(380px 260px at 100% -40px, var(--purple-11), transparent 70%); }
+
+/* Headlines: Anek Latin set wide, like the app's titles */
+.wide { font-stretch: 118%; letter-spacing: -0.01em; }
+
+/* Primary button: the app's white pill with a colour edge along the bottom */
+.pill {
+  background: linear-gradient(var(--text-1), var(--text-1)) padding-box,
+              linear-gradient(90deg, var(--mint), var(--purple)) border-box !important; /* canvas KIT primary edge */
+  color: var(--bg) !important;
+  border: 0 solid transparent !important;
+  border-bottom-width: 3px !important;
+}
+.pill:hover:not(:disabled) { filter: brightness(0.94); }
+
+/* Card's round button: the app's mint-to-blue gradient */
+.orb { background: linear-gradient(140deg, #00FFC8, #3B8CFF) !important; box-shadow: 0 6px 20px rgba(0, 200, 190, 0.35) !important; }
+
+/* Glass surfaces (header chip, swipe buttons) */
+.glass { background: rgba(255, 255, 255, 0.07) !important; border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+
+:focus-visible { outline: 2px solid #00FFC8; outline-offset: 2px; }
+
+/* How it works: three steps in a row joined by a line (stacked on phones) */
+.steps { display: grid; gap: 32px; }
+@media (min-width: 768px) {
+  .steps { grid-template-columns: repeat(3, 1fr); gap: 40px; }
+  .steps > li:not(:last-child)::after { content: ""; position: absolute; top: 26px; left: 68px; right: -24px; height: 1px;
+    background: linear-gradient(90deg, rgba(255,255,255,0.18), rgba(255,255,255,0.02)); }
+}
+@media (max-width: 767px) {
+  .steps > li { display: grid; grid-template-columns: 52px 1fr; column-gap: 16px; }
+  .steps > li > span { grid-row: span 3; }
+  .steps > li > p:first-of-type { margin-top: 0 !important; }
+}
+
+/* Sticky frosted header, full width of its column */
+.site-header {
+  position: sticky; top: 0; z-index: 50;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  /* full-bleed bar, content kept in the page column */
+  margin: 0 calc(50% - 50vw); padding: 12px calc(50vw - 50%);
+  background: rgba(17, 17, 17, 0.45);
+  -webkit-backdrop-filter: blur(16px) saturate(140%); backdrop-filter: blur(16px) saturate(140%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+@media (min-width: 768px) { .site-header { padding-top: 14px; padding-bottom: 14px; } }
+
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
