@@ -35,6 +35,8 @@ public class LinkPreviewService {
 
     static final String DEFAULT_TITLE = "Tandem: swipe on plans, match with friends";
     static final String DEFAULT_DESCRIPTION = "Swipe on things to do in your city and see which friends want to do the same.";
+    // The site's default link card (canvas J3-41), so an unknown or failed lookup still shows a picture in WhatsApp
+    static final String DEFAULT_IMAGE = "https://tandem.it.com/og-default.png";
 
     private final RestTemplate restTemplate;
     private final String apiBase;
@@ -101,7 +103,7 @@ public class LinkPreviewService {
         if ("referral".equals(mode) && senderName != null) {
             return new Tags(senderName + " invited you to Tandem", "Swipe on things to do in your city. Match with friends who want the same.", null);
         }
-        return new Tags(DEFAULT_TITLE, DEFAULT_DESCRIPTION, null);
+        return new Tags(DEFAULT_TITLE, DEFAULT_DESCRIPTION, DEFAULT_IMAGE);
     }
 
     /** The shell's own title and description/og/twitter tags are replaced, then ours go in before </head>. */

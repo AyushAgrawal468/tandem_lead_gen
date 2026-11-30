@@ -31,12 +31,11 @@ export function StoreBadges({ width = 336 }) {
 export function SiteHeader({ city, onCity }) {
   const [qr, setQr] = useState(false);
   // AppPrompt rule: decide by pointer, not user agent. Touch → /download (the right store, with UTM);
-  // mouse → the store badges in the footer, or the QR prompt on pages without one
+  // mouse → the QR prompt
   const getTandem = (e) => {
     if (window.matchMedia("(pointer: coarse)").matches) return;
     e.preventDefault();
-    const footer = document.getElementById("get-app");
-    if (footer) footer.scrollIntoView({ behavior: "smooth" }); else setQr(true);
+    setQr(true); // the footer has no store badges any more, so a mouse always gets the QR
   };
   const chip = onCity && <CityPicker city={city} onChange={onCity} />;
   return (
