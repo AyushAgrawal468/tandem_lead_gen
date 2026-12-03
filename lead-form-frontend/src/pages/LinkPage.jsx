@@ -118,6 +118,8 @@ export default function LinkPage() {
     rememberReferral(code);
     if (mode === "invite") rememberInvite(eventId, code); // answered here or later on the homepage (LP-08)
     track("invite_opened", { link: LINK[mode], event_id: eventId });
+    // Referral-only link on a phone: straight to the store (the click is logged with keepalive)
+    if (mode === "referral" && isPhone()) { navigate(`/download${search}`, { replace: true }); return; }
     (async () => {
       let d = { event: null, sender: null };
       try {
