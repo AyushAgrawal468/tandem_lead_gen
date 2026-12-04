@@ -1,0 +1,224 @@
+package com.tandem.landing_page.service;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+
+import java.io.IOException;
+import java.text.Normalizer;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import static com.tandem.landing_page.service.LinkPreviewService.esc;
+import static com.tandem.landing_page.service.LinkPreviewService.str;
+
+/**
+ * Indexable event pages (SEO): /events/{city}/{slug}-{eventId}. Unlike the /e/ share link (noindex), this is
+ * the event's own page for search engines: the SPA shell with its title, description, canonical, schema.org
+ * Event and the event text inside the React root, so crawlers read it without running JS.
+ * The slug is made from the title on every request (no stored field, never clashes because the id is in
+ * the path); a wrong city or slug 301s to the right one. Data: event-service's public link lookup.
+ */
+@Service
+public class EventPageService {
+
+    private static final Pattern PATH = Pattern.compile("(?:.*-)?([0-9a-f]{24})");
+    private static final Duration TTL = Duration.ofMinutes(5);
+    private static final int MAX_CACHED = 2000;
+    private static final int MAX_DESCRIPTION = 155;
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    /** status 200/404 carry html; 301 carries location; 503 (lookup failed) carries the plain shell. */
+    public record Result(int status, String location, String html) {}
+
+    private record Cached(Instant at, Result result) {}
+
+    private final LinkPreviewService previews;
+    private final String site;
+    // ponytail: in-memory per-instance cache, same as LinkPreviewService; one box today
+    private final Map<String, Cached> cache = new ConcurrentHashMap<>();
+
+    public EventPageService(LinkPreviewService previews, @Value("${site.url:https://tandem.it.com}") String site) {
+        this.previews = previews;
+        this.site = site.replaceAll("/+$", "");
+    }
+
+    public Result page(String city, String slugId) throws IOException {
+        Matcher m = PATH.matcher(slugId);
+        if (!m.matches()) return notFound();
+        String requested = "/events/" + city + "/" + slugId;
+        Cached hit = cache.get(requested);
+        if (hit != null && hit.at().plus(TTL).isAfter(Instant.now())) return hit.result();
+
+        Map<String, Object> link = previews.fetch(m.group(1), null);
+        // Never cached, and never a 404: a blip in event-service must not tell Google the page is gone
+        if (link == null) return new Result(503, null, previews.spa());
+        Result result;
+        @SuppressWarnings("unchecked")
+        Map<String, Object> event = (Map<String, Object>) link.get("event");
+        if (event == null) {
+            result = notFound(); // unknown, deleted or private
+        } else {
+            String path = path(str(link.get("city")), str(event.get("title")), m.group(1));
+            result = path.equals(requested)
+                    ? new Result(200, null, render(previews.spa(), site + path, link))
+                    : new Result(301, path, null);
+        }
+        if (cache.size() >= MAX_CACHED) cache.clear();
+        cache.put(requested, new Cached(Instant.now(), result));
+        return result;
+    }
+
+    private Result notFound() throws IOException {
+        // The React app shows its 404 page; noindex comes from the two-argument fill
+        return new Result(404, null, LinkPreviewService.fill(previews.spa(), new LinkPreviewService.Tags(
+                LinkPreviewService.DEFAULT_TITLE, LinkPreviewService.DEFAULT_DESCRIPTION, LinkPreviewService.DEFAULT_IMAGE)));
+    }
+
+    /** The one right address. Events outside a live city go under /events/india/. */
+    static String path(String city, String title, String eventId) {
+        return "/events/" + (city == null ? "india" : city.toLowerCase(Locale.ROOT)) + "/" + slug(title) + "-" + eventId;
+    }
+
+    /** "Comedy Night @ Café Mondegar!" → "comedy-night-cafe-mondegar". Non-Latin titles become "event". */
+    static String slug(String title) {
+        String s = Normalizer.normalize(title == null ? "" : title, Normalizer.Form.NFKD)
+                .replaceAll("\\p{M}", "")
+                .toLowerCase(Locale.ROOT)
+                .replaceAll("[^a-z0-9]+", "-")
+                .replaceAll("^-|-$", "");
+        if (s.length() > 60) {
+            s = s.substring(0, 60);
+            int cut = s.lastIndexOf('-');
+            s = cut > 20 ? s.substring(0, cut) : s.replaceAll("-$", "");
+        }
+        return s.isEmpty() ? "event" : s;
+    }
+
+    @SuppressWarnings("unchecked")
+    static String render(String spa, String url, Map<String, Object> link) {
+        Map<String, Object> event = (Map<String, Object>) link.get("event");
+        String title = str(event.get("title")) == null ? "Event" : str(event.get("title"));
+        String city = cityName(str(link.get("city")));
+        boolean over = Boolean.TRUE.equals(link.get("eventOver"));
+        String day = LinkPreviewService.day(event);
+        String place = str(event.get("venue")) != null ? str(event.get("venue"))
+                : LinkPreviewService.area(str(event.get("location")), str(link.get("city")));
+        String where = join(", ", place, city);
+        String about = about(event);
+        String price = str(event.get("displayPrice"));
+        String image = str(event.get("imageUrl")) != null ? str(event.get("imageUrl")) : LinkPreviewService.DEFAULT_IMAGE;
+
+        String summary = join(" · ", day, where);
+        String description = clip(join(". ", summary.isEmpty() ? null : summary,
+                about != null ? about : "See which friends want to go, on Tandem"), MAX_DESCRIPTION);
+        LinkPreviewService.Tags tags = new LinkPreviewService.Tags(
+                title + (city == null ? "" : " in " + city) + " | Tandem", description, image);
+
+        StringBuilder head = new StringBuilder()
+                .append("<link rel=\"canonical\" href=\"").append(esc(url)).append("\">")
+                .append(LinkPreviewService.meta("property", "og:url", url));
+        // Google only wants Event data for events that are still on and have a date
+        String startsAt = str(event.get("startsAt"));
+        if (!over && startsAt != null) head.append(jsonLd(event, title, startsAt, place, city, about, image, url));
+
+        StringBuilder body = new StringBuilder("<main><h1>").append(esc(title)).append("</h1>");
+        if (!summary.isEmpty()) body.append("<p>").append(esc(summary)).append("</p>");
+        if (over) body.append("<p>This event is over.</p>");
+        if (price != null) body.append("<p>").append(esc(price)).append("</p>");
+        for (String line : lines(event)) body.append("<p>").append(esc(line)).append("</p>");
+        if (link.get("city") != null) {
+            body.append("<p><a href=\"/").append(esc(str(link.get("city")))).append("\">More things to do in ")
+                    .append(esc(city)).append("</a></p>");
+        }
+        body.append("</main>");
+
+        return LinkPreviewService.fill(spa, tags, head.toString(), body.toString());
+    }
+
+    private static String jsonLd(Map<String, Object> event, String title, String startsAt, String place,
+                                 String city, String about, String image, String url) {
+        Map<String, Object> address = new LinkedHashMap<>();
+        address.put("@type", "PostalAddress");
+        if (city != null) address.put("addressLocality", city);
+        address.put("addressCountry", "IN");
+        Map<String, Object> location = new LinkedHashMap<>();
+        location.put("@type", "Place");
+        location.put("name", place != null ? place : city != null ? city : "India");
+        location.put("address", address);
+
+        Map<String, Object> ld = new LinkedHashMap<>();
+        ld.put("@context", "https://schema.org");
+        ld.put("@type", "Event");
+        ld.put("name", title);
+        ld.put("startDate", startsAt);
+        if (str(event.get("endsAt")) != null) ld.put("endDate", str(event.get("endsAt")));
+        ld.put("eventStatus", "https://schema.org/EventScheduled");
+        ld.put("eventAttendanceMode", "https://schema.org/OfflineEventAttendanceMode");
+        ld.put("location", location);
+        ld.put("image", List.of(image));
+        if (about != null) ld.put("description", about);
+        ld.put("url", url);
+        if (event.get("price") instanceof Number price) {
+            Map<String, Object> offer = new LinkedHashMap<>();
+            offer.put("@type", "Offer");
+            offer.put("price", price);
+            offer.put("priceCurrency", "INR");
+            offer.put("url", url);
+            offer.put("availability", "https://schema.org/InStock");
+            ld.put("offers", offer);
+        }
+        try {
+            // "<" escaped so a title can never close the script tag
+            return "<script type=\"application/ld+json\">" + JSON.writeValueAsString(ld).replace("<", "\\u003c") + "</script>";
+        } catch (JsonProcessingException e) {
+            return "";
+        }
+    }
+
+    private static List<String> lines(Map<String, Object> event) {
+        List<String> out = new ArrayList<>();
+        if (event.get("description") instanceof List<?> list) {
+            for (Object o : list) if (str(o) != null) out.add(str(o).trim());
+        }
+        if (str(event.get("additionalDescription")) != null) out.add(str(event.get("additionalDescription")).trim());
+        return out;
+    }
+
+    private static String about(Map<String, Object> event) {
+        String s = String.join(" ", lines(event)).replaceAll("\\s+", " ").trim();
+        return s.isEmpty() ? null : s;
+    }
+
+    /** "delhi-ncr" → "Delhi Ncr". */
+    static String cityName(String city) {
+        if (city == null) return null;
+        StringBuilder b = new StringBuilder();
+        for (String w : city.split("[-\\s]+")) {
+            if (w.isEmpty()) continue;
+            b.append(b.isEmpty() ? "" : " ").append(Character.toUpperCase(w.charAt(0))).append(w.substring(1));
+        }
+        return b.toString();
+    }
+
+    private static String clip(String s, int max) {
+        if (s.length() <= max) return s;
+        int cut = s.lastIndexOf(' ', max - 1);
+        return s.substring(0, cut > max / 2 ? cut : max - 1) + "…";
+    }
+
+    private static String join(String sep, String... parts) {
+        StringBuilder b = new StringBuilder();
+        for (String p : parts) if (p != null && !p.isBlank()) b.append(b.isEmpty() ? "" : sep).append(p);
+        return b.toString();
+    }
+}

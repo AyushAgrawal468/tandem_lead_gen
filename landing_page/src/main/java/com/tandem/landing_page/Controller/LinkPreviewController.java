@@ -1,7 +1,9 @@
 package com.tandem.landing_page.Controller;
 
+import com.tandem.landing_page.service.EventPageService;
 import com.tandem.landing_page.service.LinkPreviewService;
 import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -10,6 +12,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.io.IOException;
+import java.net.URI;
 
 /**
  * Link previews (handoff 3.5). nginx sends only `location = /r`, `^~ /l/links` and `^~ /e/` here
@@ -19,9 +22,11 @@ import java.io.IOException;
 public class LinkPreviewController {
 
     private final LinkPreviewService previews;
+    private final EventPageService eventPages;
 
-    public LinkPreviewController(LinkPreviewService previews) {
+    public LinkPreviewController(LinkPreviewService previews, EventPageService eventPages) {
         this.previews = previews;
+        this.eventPages = eventPages;
     }
 
     @GetMapping(value = "/l/links", produces = MediaType.TEXT_HTML_VALUE)
@@ -34,6 +39,14 @@ public class LinkPreviewController {
     @GetMapping(value = "/e/{eventId}", produces = MediaType.TEXT_HTML_VALUE)
     public ResponseEntity<String> event(@PathVariable String eventId) throws IOException {
         return html(previews.page("event", eventId, null));
+    }
+
+    /** Indexable event page (SEO), e.g. /events/bengaluru/comedy-night-6affc65023571c966ad782af. */
+    @GetMapping(value = "/events/{city}/{slugId}", produces = MediaType.TEXT_HTML_VALUE)
+    public ResponseEntity<String> eventPage(@PathVariable String city, @PathVariable String slugId) throws IOException {
+        EventPageService.Result r = eventPages.page(city, slugId);
+        if (r.location() != null) return ResponseEntity.status(HttpStatus.MOVED_PERMANENTLY).location(URI.create(r.location())).build();
+        return ResponseEntity.status(r.status()).cacheControl(CacheControl.noCache()).contentType(MediaType.TEXT_HTML).body(r.html());
     }
 
     @GetMapping(value = "/r", produces = MediaType.TEXT_HTML_VALUE)
