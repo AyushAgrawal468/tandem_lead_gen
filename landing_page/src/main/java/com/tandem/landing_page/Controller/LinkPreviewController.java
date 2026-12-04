@@ -49,6 +49,12 @@ public class LinkPreviewController {
         return ResponseEntity.status(r.status()).cacheControl(CacheControl.noCache()).contentType(MediaType.TEXT_HTML).body(r.html());
     }
 
+    /** Every event page, for search engines (robots.txt points here). */
+    @GetMapping(value = "/sitemap-events.xml", produces = MediaType.APPLICATION_XML_VALUE)
+    public ResponseEntity<String> eventSitemap() {
+        return ResponseEntity.ok().cacheControl(CacheControl.noCache()).contentType(MediaType.APPLICATION_XML).body(eventPages.sitemap());
+    }
+
     @GetMapping(value = "/r", produces = MediaType.TEXT_HTML_VALUE)
     public ResponseEntity<String> referral(@RequestParam(name = "ref", required = false) String code) throws IOException {
         return html(previews.page("referral", null, code));

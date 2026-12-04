@@ -45,7 +45,7 @@ class EventPageServiceTest {
         RestTemplate rest = mock(RestTemplate.class);
         if (answer instanceof RuntimeException ex) when(rest.getForObject(anyString(), eq(Map.class))).thenThrow(ex);
         else when(rest.getForObject(anyString(), eq(Map.class))).thenReturn((Map<String, Object>) answer);
-        return new EventPageService(new LinkPreviewService(rest, "https://api", spa.toString()), "https://tandem.it.com/");
+        return new EventPageService(new LinkPreviewService(rest, "https://api", spa.toString()), "https://tandem.it.com/", List.of("bengaluru"));
     }
 
     @Test
@@ -55,6 +55,13 @@ class EventPageServiceTest {
         assertEquals("event", EventPageService.slug(null));
         String longSlug = EventPageService.slug("A very long event title that keeps going and going well past sixty characters");
         assertTrue(longSlug.length() <= 60 && !longSlug.endsWith("-"), longSlug);
+    }
+
+    @Test
+    void pageTitle_skipsTheCityWhenTheTitleNamesIt() {
+        assertEquals("Comedy Night in Bengaluru | Tandem", EventPageService.pageTitle("Comedy Night", "Bengaluru"));
+        assertEquals("Sonu Nigam | Bengaluru | Tandem", EventPageService.pageTitle("Sonu Nigam | Bengaluru", "Bengaluru"));
+        assertEquals("Gig | Tandem", EventPageService.pageTitle("Gig", null));
     }
 
     @Test
@@ -100,5 +107,22 @@ class EventPageServiceTest {
         assertTrue(gone.html().contains("noindex"));
         assertEquals(404, service(dir, missing).page("bengaluru", "not-an-id").status());
         assertEquals(503, service(dir, new RuntimeException("down")).page("bengaluru", "x-" + ID).status());
+    }
+
+    @Test
+    void sitemap_listsEveryEventAtItsRightAddress_andSkipsAFailedCity(@TempDir Path dir) throws Exception {
+        Path spa = dir.resolve("spa.html");
+        Files.writeString(spa, SPA);
+        RestTemplate rest = mock(RestTemplate.class);
+        when(rest.getForObject(eq("https://api/events/public/sitemap?city=bengaluru"), eq(Map.class))).thenReturn(Map.of("city", "bengaluru",
+                "events", List.of(Map.of("eventId", ID, "title", "Comedy Night"), Map.of("eventId", "bad", "title", "x"))));
+        when(rest.getForObject(eq("https://api/events/public/sitemap?city=mumbai"), eq(Map.class))).thenThrow(new RuntimeException("down"));
+        EventPageService s = new EventPageService(new LinkPreviewService(rest, "https://api", spa.toString()), "https://tandem.it.com", List.of("bengaluru", "mumbai"));
+
+        String xml = s.sitemap();
+        assertTrue(xml.contains("<url><loc>https://tandem.it.com/events/bengaluru/comedy-night-" + ID + "</loc></url>"));
+        assertEquals(1, xml.split("<url>", -1).length - 1, "the bad id is skipped");
+        s.sitemap();
+        verify(rest, times(2)).getForObject(eq("https://api/events/public/sitemap?city=bengaluru"), eq(Map.class)); // incomplete: not cached
     }
 }

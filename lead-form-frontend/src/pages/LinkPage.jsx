@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { useLocation, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Helmet } from "react-helmet";
 import { apiUrl } from "../lib/api";
 import { call, AuthError } from "../lib/tandemApi";
@@ -10,6 +10,8 @@ import { isPhone } from "../lib/app";
 import { loadPixel, track, identify } from "../lib/analytics";
 import { shareLink, shareText, whatsappUrl } from "../lib/share";
 import { EventCard } from "../components/deck/EventCard";
+import { Description } from "../components/EventCard";
+import { CITY_PAGES } from "../lib/faq";
 import { SwipeButtons } from "../components/deck/SwipeButtons";
 
 // The handoff card fills its frame (poster flexes), so it needs a height here
@@ -39,7 +41,7 @@ function logClick(mode, code, eventId) {
   if (code) q.set("referralCode", code);
   if (eventId) q.set("eventId", eventId);
   const path = mode === "referral" && !eventId ? `/api/referral/${encodeURIComponent(code)}`
-    : window.location.pathname.startsWith("/e/") ? `/api/event-link/${encodeURIComponent(eventId)}`
+    : /^\/e(vents)?\//.test(window.location.pathname) ? `/api/event-link/${encodeURIComponent(eventId)}`
     : `/api/links/click?${q}`;
   fetch(apiUrl(path), {
     method: "POST", headers: { "Content-Type": "application/json" }, keepalive: true,
@@ -74,8 +76,25 @@ const Chip = ({ text, low }) => (
  * "I'm in" is the first action, always: no "Open in app" at the top, or the acceptance and the
  * referral credit would be lost. noindex comes from the route wrapper (3.3).
  */
-// Analytics "link type" for Journey 2 events
+// Analytics "link type" for Journey 2 events ("page": the event's own page, /events/...)
 const LINK = { invite: "l", event: "e", referral: "r" };
+
+// "delhi-ncr" → "Delhi Ncr", same as Spring's EventPageService.cityName (the page title must match the server's)
+const cityLabel = (c) => String(c || "").split(/[-\s]+/).filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(" ");
+
+/** The event's own page (SEO): its text under the card, and a link on to the city. */
+function EventAbout({ card, city }) {
+  const where = [card.venue || card.area, cityLabel(city)].filter(Boolean).join(", ");
+  const more = CITY_PAGES[city] ? `/${city}` : `/swipe?city=${encodeURIComponent(cityLabel(city))}`;
+  return (
+    <section style={{ maxWidth: "640px", margin: "8px 0 32px", color: T.mid, fontSize: "16px", lineHeight: 1.6 }}>
+      <h2 style={{ color: T.high, fontSize: "22px", fontWeight: 700, margin: "0 0 8px" }}>About this plan</h2>
+      {where && <p style={{ margin: "0 0 12px" }}>{where}</p>}
+      {card.description && <Description text={card.description} />}
+      {city && <p style={{ margin: "16px 0 0" }}><Link to={more} style={{ color: T.green, fontWeight: 700 }}>More things to do in {cityLabel(city)}</Link></p>}
+    </section>
+  );
+}
 const desk = typeof window !== "undefined" && window.matchMedia("(min-width: 1024px)").matches;
 
 export default function LinkPage() {
@@ -83,10 +102,13 @@ export default function LinkPage() {
   const params = useParams();
   const navigate = useNavigate();
   const q = new URLSearchParams(search);
-  const isE = pathname.startsWith("/e/");
-  const eventId = isE ? params.eventId : q.get("event-id");
+  const isPage = pathname.startsWith("/events/");
+  const isE = pathname.startsWith("/e/") || isPage;
+  // /events/{city}/{slug}-{id}: the id is the slug's last 24 hex characters
+  const eventId = isPage ? params.slug?.match(/[0-9a-f]{24}$/)?.[0] : isE ? params.eventId : q.get("event-id");
   const code = pathname === "/r" ? q.get("ref") : q.get("referral-code");
   const mode = !eventId ? (code ? "referral" : "broken") : code && !isE ? "invite" : "event";
+  const linkType = isPage ? "page" : LINK[mode];
 
   const [session, setSession] = useState(loadSession);
   const [data, setData] = useState(null);
@@ -117,7 +139,7 @@ export default function LinkPage() {
     logClick(mode, code, eventId);
     rememberReferral(code);
     if (mode === "invite") rememberInvite(eventId, code); // answered here or later on the homepage (LP-08)
-    track("invite_opened", { link: LINK[mode], event_id: eventId });
+    track("invite_opened", { link: linkType, event_id: eventId });
     // Referral-only link on a phone: straight to the store (the click is logged with keepalive)
     if (mode === "referral" && isPhone()) { navigate(`/download${search}`, { replace: true }); return; }
     (async () => {
@@ -158,8 +180,8 @@ export default function LinkPage() {
         return;
       }
       clearInvite();
-      if (await creditReferral(s)) track("referral_credited", { link: LINK[mode], event_id: eventId });
-      track("invite_accepted", { link: LINK[mode], event_id: eventId });
+      if (await creditReferral(s)) track("referral_credited", { link: linkType, event_id: eventId });
+      track("invite_accepted", { link: linkType, event_id: eventId });
       if (r.match) { setMatch(r.match); track("match_shown", { event_id: eventId }); }
       setStage(mode === "invite" ? "accepted" : "saved");
     } catch (err) {
@@ -200,12 +222,16 @@ export default function LinkPage() {
   const H = (size, w = 800) => ({ fontSize: `${size}px`, fontWeight: w, margin: "12px 0 6px", overflowWrap: "break-word",
     ...(w === 800 ? { lineHeight: 1, fontStretch: "118%", letterSpacing: "-0.02em" } : { lineHeight: 1.18, fontStretch: "112%" }) });
   const body = { color: T.mid, fontSize: "16px", lineHeight: 1.5, margin: "0 0 16px" };
-  const title = mode === "invite" && sender && card ? `${sender.firstName} wants to go to ${card.title} | Tandem`
+  // Same as Spring's EventPageService.pageTitle
+  const named = !data?.city || card?.fullTitle.toLowerCase().includes(cityLabel(data.city).toLowerCase());
+  const title = isPage && card ? `${card.fullTitle}${named ? "" : ` in ${cityLabel(data.city)}`} | Tandem`
+    : mode === "invite" && sender && card ? `${sender.firstName} wants to go to ${card.title} | Tandem`
     : mode === "referral" && sender ? `${sender.firstName} invited you to Tandem` : card ? `${card.title} | Tandem` : "Tandem";
 
   return (
     <div className="aurora" style={{ minHeight: "100dvh", background: T.bg, color: T.high, fontFamily: font }}>
-      <Helmet><title>{title}</title></Helmet>
+      {/* The event page keeps Spring's title until the event loads (Google reads it either way) */}
+      {(!isPage || card) && <Helmet><title>{title}</title></Helmet>}
       <main style={{ maxWidth: desk && stage === "card" ? "1064px" : "420px", margin: "0 auto", padding: "0 16px calc(24px + env(safe-area-inset-bottom))" }}>
         <SiteHeader {...(deckStage ? { city, onCity: setCity } : {})} />
 
@@ -224,6 +250,7 @@ export default function LinkPage() {
               {/* Handoff audit #6: the invite uses the round buttons without Never (two answers). The white pill is only for leaving to the app. */}
               <SwipeButtons hideNever disabled={busy} desk={desk} onLeft={notNow} onRight={imIn} />
             </div>
+            {isPage && <EventAbout card={card} city={data.city} />}
           </>
         )}
 
@@ -303,7 +330,7 @@ export default function LinkPage() {
             )}
             {stage !== "referral" && (
               <>
-                <h1 style={H(stage === "over" ? 22 : 24, 700)}>{stage === "notnow" ? "No worries" : stage === "over" ? "This one's over" : "This link doesn't work anymore"}</h1>
+                <h1 style={H(stage === "over" ? 22 : 24, 700)}>{stage === "notnow" ? "No worries" : stage === "over" ? (isPage && card ? `${card.title} is over` : "This one's over") : "This link doesn't work anymore"}</h1>
                 <p style={{ ...body, fontSize: "14px" }}>
                   {stage === "notnow" ? `Here's what else is on in ${city}.` : stage === "over" ? `Here's what's on in ${city} this weekend.` : `Here's what's on in ${city} instead.`}
                 </p>

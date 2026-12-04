@@ -7,7 +7,7 @@ import { PosterFallback, SendIcon } from "./deck/parts";
 // The swipe deck itself lives in components/deck (handoff "Swipe engine").
 
 // Long descriptions start at 5 lines with "Read more"; short ones show in full
-function Description({ text }) {
+export function Description({ text }) {
   const [open, setOpen] = useState(false);
   const long = text.length > 320 || text.split(/\n/).length > 5;
   return (

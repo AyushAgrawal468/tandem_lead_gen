@@ -36,6 +36,7 @@ public class EventPageService {
     private static final int MAX_CACHED = 2000;
     private static final int MAX_DESCRIPTION = 155;
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final java.util.Set<String> CITY_PAGES = java.util.Set.of("bengaluru", "mumbai");
 
     /** status 200/404 carry html; 301 carries location; 503 (lookup failed) carries the plain shell. */
     public record Result(int status, String location, String html) {}
@@ -44,12 +45,43 @@ public class EventPageService {
 
     private final LinkPreviewService previews;
     private final String site;
+    private final List<String> cities;
     // ponytail: in-memory per-instance cache, same as LinkPreviewService; one box today
     private final Map<String, Cached> cache = new ConcurrentHashMap<>();
+    private volatile Cached sitemap;
 
-    public EventPageService(LinkPreviewService previews, @Value("${site.url:https://tandem.it.com}") String site) {
+    public EventPageService(LinkPreviewService previews, @Value("${site.url:https://tandem.it.com}") String site,
+                            @Value("${sitemap.cities:bengaluru,mumbai,delhi-ncr,pune,hyderabad,chennai,kolkata,goa,chandigarh,jaipur,indore}") List<String> cities) {
         this.previews = previews;
         this.site = site.replaceAll("/+$", "");
+        this.cities = cities;
+    }
+
+    /**
+     * /sitemap-events.xml: every upcoming public event in the website's cities (event-service /events/public/sitemap).
+     * A city whose lookup fails is left out and the result isn't cached, so the next fetch tries again.
+     * ponytail: one file, fine up to the sitemap limit of 50,000 URLs (11 cities × 500 today); a sitemap index past that.
+     */
+    @SuppressWarnings("unchecked")
+    public String sitemap() {
+        Cached hit = sitemap;
+        if (hit != null && hit.at().plus(TTL).isAfter(Instant.now())) return hit.result().html();
+        StringBuilder xml = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n");
+        boolean complete = true;
+        for (String city : cities) {
+            Map<String, Object> body = previews.get("/events/public/sitemap", Map.of("city", city));
+            if (body == null || !(body.get("events") instanceof List<?> events)) { complete = false; continue; }
+            String c = str(body.get("city")) == null ? city : str(body.get("city"));
+            for (Object o : events) {
+                Map<String, Object> e = (Map<String, Object>) o;
+                String id = str(e.get("eventId"));
+                if (id == null || !PATH.matcher(id).matches()) continue;
+                xml.append("<url><loc>").append(esc(site + path(c, str(e.get("title")), id))).append("</loc></url>\n");
+            }
+        }
+        String out = xml.append("</urlset>\n").toString();
+        if (complete) sitemap = new Cached(Instant.now(), new Result(200, null, out));
+        return out;
     }
 
     public Result page(String city, String slugId) throws IOException {
@@ -122,7 +154,7 @@ public class EventPageService {
         String description = clip(join(". ", summary.isEmpty() ? null : summary,
                 about != null ? about : "See which friends want to go, on Tandem"), MAX_DESCRIPTION);
         LinkPreviewService.Tags tags = new LinkPreviewService.Tags(
-                title + (city == null ? "" : " in " + city) + " | Tandem", description, image);
+                pageTitle(title, city), description, image);
 
         StringBuilder head = new StringBuilder()
                 .append("<link rel=\"canonical\" href=\"").append(esc(url)).append("\">")
@@ -137,12 +169,20 @@ public class EventPageService {
         if (price != null) body.append("<p>").append(esc(price)).append("</p>");
         for (String line : lines(event)) body.append("<p>").append(esc(line)).append("</p>");
         if (link.get("city") != null) {
-            body.append("<p><a href=\"/").append(esc(str(link.get("city")))).append("\">More things to do in ")
-                    .append(esc(city)).append("</a></p>");
+            String c = str(link.get("city"));
+            // ponytail: the cities with their own page (App.jsx /bengaluru, /mumbai); the rest go to the deck
+            String more = CITY_PAGES.contains(c) ? "/" + c : "/swipe?city=" + c;
+            body.append("<p><a href=\"").append(esc(more)).append("\">More things to do in ").append(esc(city)).append("</a></p>");
         }
         body.append("</main>");
 
         return LinkPreviewService.fill(spa, tags, head.toString(), body.toString());
+    }
+
+    /** "X in Bengaluru | Tandem"; no " in Bengaluru" when the title already says it ("Sonu Nigam | Bengaluru"). Same as LinkPage.jsx. */
+    static String pageTitle(String title, String city) {
+        boolean named = city == null || title.toLowerCase(Locale.ROOT).contains(city.toLowerCase(Locale.ROOT));
+        return title + (named ? "" : " in " + city) + " | Tandem";
     }
 
     private static String jsonLd(Map<String, Object> event, String title, String startsAt, String place,

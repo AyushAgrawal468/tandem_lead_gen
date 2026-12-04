@@ -4,6 +4,7 @@ import { CategoryBadge, PosterFallback, PosterImages } from "./deck/parts";
 import { DesktopAppPrompt } from "./AppPrompts";
 import { call } from "../lib/tandemApi";
 import { fromPublic, PRIMARY } from "../lib/card";
+import { eventPath } from "../lib/eventPath";
 import { plansCount } from "../lib/feed";
 import { track } from "../lib/analytics";
 
@@ -80,7 +81,9 @@ export default function AllEvents({ city }) {
       <ul className="all-grid">
         {cards.map((c) => (
           <li key={c.id}>
-            <button type="button" className="rail-card" onClick={() => open(c)} aria-label={[c.title, c.day].filter(Boolean).join(", ")}>
+            {/* A real link to the event's page (crawlers follow it); a plain click opens the details here instead */}
+            <a href={eventPath(city, c)} className="rail-card" aria-label={[c.title, c.day].filter(Boolean).join(", ")}
+              onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); open(c); }}>
               <div className="rail-poster">
                 <PosterFallback title={c.title} category={c.category} />
                 {c.poster && <PosterImages src={c.poster} />}
@@ -92,7 +95,7 @@ export default function AllEvents({ city }) {
                 {c.day && <span>{c.day}</span>}
                 {c.price && <span className="price">{c.price}</span>}
               </div>
-            </button>
+            </a>
           </li>
         ))}
       </ul>

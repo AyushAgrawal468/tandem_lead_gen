@@ -14,6 +14,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -76,14 +77,22 @@ public class LinkPreviewService {
     /** event-service's public link lookup; null when it failed (an unknown event is a body with event: null). */
     @SuppressWarnings("unchecked")
     Map<String, Object> fetch(String eventId, String code) {
+        Map<String, String> query = new LinkedHashMap<>();
+        if (eventId != null) query.put("eventId", eventId);
+        if (code != null) query.put("code", code);
+        return get("/events/public/link", query);
+    }
+
+    /** GET from event-service's public API (no secret); null when it failed. */
+    @SuppressWarnings("unchecked")
+    Map<String, Object> get(String path, Map<String, String> query) {
         try {
-            UriComponentsBuilder url = UriComponentsBuilder.fromHttpUrl(apiBase + "/events/public/link");
-            if (eventId != null) url.queryParam("eventId", eventId);
-            if (code != null) url.queryParam("code", code);
+            UriComponentsBuilder url = UriComponentsBuilder.fromHttpUrl(apiBase + path);
+            query.forEach(url::queryParam);
             Map<String, Object> body = restTemplate.getForObject(url.encode().toUriString(), Map.class);
             return body == null ? Map.of() : body;
         } catch (Exception e) {
-            log.warn("Link preview lookup failed eventId={} code={}: {}", eventId, code, e.getMessage());
+            log.warn("Public API lookup failed {} {}: {}", path, query, e.getMessage());
             return null;
         }
     }
