@@ -13,6 +13,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.*;
 
 /** Indexable event pages: slug, the one right address, crawlable HTML and safe failure codes. */
@@ -99,14 +100,33 @@ class EventPageServiceTest {
     }
 
     @Test
-    void unknownEvent_is404_badId_is404_apiDown_is503(@TempDir Path dir) throws Exception {
+    void deletedEvent_goesOnToItsCity_elsewhere404_badId404_apiDown503(@TempDir Path dir) throws Exception {
         Map<String, Object> missing = new HashMap<>();
         missing.put("event", null);
         EventPageService.Result gone = service(dir, missing).page("bengaluru", "x-" + ID);
-        assertEquals(404, gone.status());
-        assertTrue(gone.html().contains("noindex"));
+        assertEquals(301, gone.status());
+        assertEquals("/bengaluru", gone.location());
+        EventPageService.Result nowhere = service(dir, missing).page("atlantis", "x-" + ID);
+        assertEquals(404, nowhere.status());
+        assertTrue(nowhere.html().contains("noindex"));
         assertEquals(404, service(dir, missing).page("bengaluru", "not-an-id").status());
         assertEquals(503, service(dir, new RuntimeException("down")).page("bengaluru", "x-" + ID).status());
+    }
+
+    @Test
+    void overEvent_listsWhatsComingUpInItsCity(@TempDir Path dir) throws Exception {
+        Path spa = dir.resolve("spa.html");
+        Files.writeString(spa, SPA);
+        RestTemplate rest = mock(RestTemplate.class);
+        when(rest.getForObject(startsWith("https://api/events/public/link"), eq(Map.class))).thenReturn(link(true));
+        when(rest.getForObject(eq("https://api/events/public/sitemap?city=bengaluru"), eq(Map.class))).thenReturn(Map.of("city", "bengaluru",
+                "events", List.of(Map.of("eventId", ID, "title", "Comedy Night"), Map.of("eventId", "6affc65023571c966ad782b0", "title", "Jazz <Brunch>"))));
+        EventPageService s = new EventPageService(new LinkPreviewService(rest, "https://api", spa.toString()), "https://tandem.it.com", List.of("bengaluru"));
+
+        String html = s.page("bengaluru", "comedy-night-script-cafe-" + ID).html();
+        assertTrue(html.contains("<h2>Coming up in Bengaluru</h2>"));
+        assertTrue(html.contains("<li><a href=\"/events/bengaluru/jazz-brunch-6affc65023571c966ad782b0\">Jazz &lt;Brunch&gt;</a></li>"));
+        assertFalse(html.contains("comedy-night-" + ID + "\">"), "not itself");
     }
 
     @Test
@@ -123,6 +143,8 @@ class EventPageServiceTest {
         assertTrue(xml.contains("<url><loc>https://tandem.it.com/events/bengaluru/comedy-night-" + ID + "</loc></url>"));
         assertEquals(1, xml.split("<url>", -1).length - 1, "the bad id is skipped");
         s.sitemap();
-        verify(rest, times(2)).getForObject(eq("https://api/events/public/sitemap?city=bengaluru"), eq(Map.class)); // incomplete: not cached
+        // the sitemap isn't cached while a city failed; the city that worked is (per city), the failed one is asked again
+        verify(rest, times(1)).getForObject(eq("https://api/events/public/sitemap?city=bengaluru"), eq(Map.class));
+        verify(rest, times(2)).getForObject(eq("https://api/events/public/sitemap?city=mumbai"), eq(Map.class));
     }
 }

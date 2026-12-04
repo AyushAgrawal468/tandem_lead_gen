@@ -12,6 +12,8 @@ import { shareLink, shareText, whatsappUrl } from "../lib/share";
 import { EventCard } from "../components/deck/EventCard";
 import { Description } from "../components/EventCard";
 import { CITY_PAGES } from "../lib/faq";
+import { useCityFeed } from "../lib/feed";
+import { WeekendRail } from "./HomePage";
 import { SwipeButtons } from "../components/deck/SwipeButtons";
 
 // The handoff card fills its frame (poster flexes), so it needs a height here
@@ -81,6 +83,12 @@ const LINK = { invite: "l", event: "e", referral: "r" };
 
 // "delhi-ncr" → "Delhi Ncr", same as Spring's EventPageService.cityName (the page title must match the server's)
 const cityLabel = (c) => String(c || "").split(/[-\s]+/).filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(" ");
+
+// The event's page once it has ended: what's coming up in the city, each a link to its own page (crawlers follow them)
+function ComingUp({ city }) {
+  const feed = useCityFeed(city);
+  return <div className="home" style={{ padding: 0, marginTop: "24px" }}><WeekendRail feed={feed} city={city} /></div>;
+}
 
 /** The event's own page (SEO): its text under the card, and a link on to the city. */
 function EventAbout({ card, city }) {
@@ -340,6 +348,7 @@ export default function LinkPage() {
             <div style={{ marginTop: stage === "referral" ? "16px" : 0, height: "calc(100dvh - 180px)", minHeight: "460px", display: "flex", flexDirection: "column" }}>
               <SwipeDeck city={city} />
             </div>
+            {isPage && stage === "over" && <ComingUp city={city} />}
           </>
         )}
 

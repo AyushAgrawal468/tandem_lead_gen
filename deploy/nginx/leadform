@@ -29,6 +29,17 @@ server {
       location = /r       { proxy_pass http://localhost:8080; include snippets/link-preview.conf; }
       location ^~ /l/links { proxy_pass http://localhost:8080; include snippets/link-preview.conf; }
       location ^~ /e/      { proxy_pass http://localhost:8080; include snippets/link-preview.conf; }
+      # Indexable event pages (SEO): head, JSON-LD and text from Spring (EventPageService); same SPA fallback if
+      # Spring is down. Spring's 301s (wrong slug, deleted event) and 404s pass through untouched.
+      location ^~ /events/ { proxy_pass http://localhost:8080; include snippets/link-preview.conf; }
+      # Built live from event-service. No SPA fallback here: an HTML page in place of a sitemap is worse than a 502.
+      location = /sitemap-events.xml {
+          proxy_pass http://localhost:8080;
+          proxy_set_header Host $host;
+          proxy_connect_timeout 2s;
+          proxy_read_timeout 30s;
+          add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+      }
       location @spa {
           try_files /spa.html =404;
           add_header Cache-Control "no-cache" always;

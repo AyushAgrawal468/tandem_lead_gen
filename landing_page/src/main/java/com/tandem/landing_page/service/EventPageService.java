@@ -35,6 +35,7 @@ public class EventPageService {
     private static final Duration TTL = Duration.ofMinutes(5);
     private static final int MAX_CACHED = 2000;
     private static final int MAX_DESCRIPTION = 155;
+    private static final int COMING_UP = 6;
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final java.util.Set<String> CITY_PAGES = java.util.Set.of("bengaluru", "mumbai");
 
@@ -43,12 +44,15 @@ public class EventPageService {
 
     private record Cached(Instant at, Result result) {}
 
+    private record Upcoming(Instant at, String city, List<Map<String, Object>> events) {}
+
     private final LinkPreviewService previews;
     private final String site;
     private final List<String> cities;
     // ponytail: in-memory per-instance cache, same as LinkPreviewService; one box today
     private final Map<String, Cached> cache = new ConcurrentHashMap<>();
     private volatile Cached sitemap;
+    private final Map<String, Upcoming> upcoming = new ConcurrentHashMap<>();
 
     public EventPageService(LinkPreviewService previews, @Value("${site.url:https://tandem.it.com}") String site,
                             @Value("${sitemap.cities:bengaluru,mumbai,delhi-ncr,pune,hyderabad,chennai,kolkata,goa,chandigarh,jaipur,indore}") List<String> cities) {
@@ -62,26 +66,39 @@ public class EventPageService {
      * A city whose lookup fails is left out and the result isn't cached, so the next fetch tries again.
      * ponytail: one file, fine up to the sitemap limit of 50,000 URLs (11 cities × 500 today); a sitemap index past that.
      */
-    @SuppressWarnings("unchecked")
     public String sitemap() {
         Cached hit = sitemap;
         if (hit != null && hit.at().plus(TTL).isAfter(Instant.now())) return hit.result().html();
         StringBuilder xml = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n");
         boolean complete = true;
         for (String city : cities) {
-            Map<String, Object> body = previews.get("/events/public/sitemap", Map.of("city", city));
-            if (body == null || !(body.get("events") instanceof List<?> events)) { complete = false; continue; }
-            String c = str(body.get("city")) == null ? city : str(body.get("city"));
-            for (Object o : events) {
-                Map<String, Object> e = (Map<String, Object>) o;
-                String id = str(e.get("eventId"));
-                if (id == null || !PATH.matcher(id).matches()) continue;
-                xml.append("<url><loc>").append(esc(site + path(c, str(e.get("title")), id))).append("</loc></url>\n");
+            Upcoming u = upcoming(city);
+            if (u == null) { complete = false; continue; }
+            for (Map<String, Object> e : u.events()) {
+                xml.append("<url><loc>").append(esc(site + path(u.city(), str(e.get("title")), str(e.get("eventId"))))).append("</loc></url>\n");
             }
         }
         String out = xml.append("</urlset>\n").toString();
         if (complete) sitemap = new Cached(Instant.now(), new Result(200, null, out));
         return out;
+    }
+
+    /** A live city's upcoming events (id + title, most popular first) from event-service; null when the lookup failed. */
+    @SuppressWarnings("unchecked")
+    private Upcoming upcoming(String city) {
+        Upcoming hit = upcoming.get(city);
+        if (hit != null && hit.at().plus(TTL).isAfter(Instant.now())) return hit;
+        Map<String, Object> body = previews.get("/events/public/sitemap", Map.of("city", city));
+        if (body == null || !(body.get("events") instanceof List<?> list)) return null;
+        List<Map<String, Object>> events = new ArrayList<>();
+        for (Object o : list) {
+            if (o instanceof Map<?, ?> e && str(e.get("eventId")) != null && PATH.matcher(str(e.get("eventId"))).matches()) {
+                events.add((Map<String, Object>) e);
+            }
+        }
+        Upcoming u = new Upcoming(Instant.now(), str(body.get("city")) == null ? city : str(body.get("city")), events);
+        upcoming.put(city, u);
+        return u;
     }
 
     public Result page(String city, String slugId) throws IOException {
@@ -98,16 +115,35 @@ public class EventPageService {
         @SuppressWarnings("unchecked")
         Map<String, Object> event = (Map<String, Object>) link.get("event");
         if (event == null) {
-            result = notFound(); // unknown, deleted or private
+            result = gone(city); // unknown, deleted or private
         } else {
             String path = path(str(link.get("city")), str(event.get("title")), m.group(1));
-            result = path.equals(requested)
-                    ? new Result(200, null, render(previews.spa(), site + path, link))
-                    : new Result(301, path, null);
+            result = !path.equals(requested) ? new Result(301, path, null)
+                    : new Result(200, null, render(previews.spa(), site + path, link, comingUp(link, m.group(1))));
         }
         if (cache.size() >= MAX_CACHED) cache.clear();
         cache.put(requested, new Cached(Instant.now(), result));
         return result;
+    }
+
+    /**
+     * event-service deletes ended events nobody swiped on, 7 days after they end. Their pages send people (and the
+     * link's ranking) on to the city instead of a dead end. A city we don't run gets a plain 404.
+     */
+    private Result gone(String city) throws IOException {
+        String c = city.toLowerCase(Locale.ROOT);
+        if (CITY_PAGES.contains(c)) return new Result(301, "/" + c, null);
+        if (cities.contains(c)) return new Result(301, "/swipe?city=" + c, null);
+        return notFound();
+    }
+
+    /** An ended event's page lists what's coming up in its city (internal links for crawlers, a next step for people). */
+    private List<Map<String, Object>> comingUp(Map<String, Object> link, String eventId) {
+        String city = str(link.get("city"));
+        if (!Boolean.TRUE.equals(link.get("eventOver")) || city == null || !cities.contains(city)) return List.of();
+        Upcoming u = upcoming(city);
+        if (u == null) return List.of();
+        return u.events().stream().filter(e -> !eventId.equals(e.get("eventId"))).limit(COMING_UP).toList();
     }
 
     private Result notFound() throws IOException {
@@ -137,7 +173,7 @@ public class EventPageService {
     }
 
     @SuppressWarnings("unchecked")
-    static String render(String spa, String url, Map<String, Object> link) {
+    static String render(String spa, String url, Map<String, Object> link, List<Map<String, Object>> comingUp) {
         Map<String, Object> event = (Map<String, Object>) link.get("event");
         String title = str(event.get("title")) == null ? "Event" : str(event.get("title"));
         String city = cityName(str(link.get("city")));
@@ -168,6 +204,14 @@ public class EventPageService {
         if (over) body.append("<p>This event is over.</p>");
         if (price != null) body.append("<p>").append(esc(price)).append("</p>");
         for (String line : lines(event)) body.append("<p>").append(esc(line)).append("</p>");
+        if (!comingUp.isEmpty()) {
+            body.append("<h2>Coming up in ").append(esc(city)).append("</h2><ul>");
+            for (Map<String, Object> e : comingUp) {
+                body.append("<li><a href=\"").append(esc(path(str(link.get("city")), str(e.get("title")), str(e.get("eventId")))))
+                        .append("\">").append(esc(str(e.get("title")) == null ? "Event" : str(e.get("title")))).append("</a></li>");
+            }
+            body.append("</ul>");
+        }
         if (link.get("city") != null) {
             String c = str(link.get("city"));
             // ponytail: the cities with their own page (App.jsx /bengaluru, /mumbai); the rest go to the deck
