@@ -14,6 +14,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -62,23 +63,37 @@ public class LinkPreviewService {
         if (hit != null && hit.at().plus(TTL).isAfter(Instant.now())) return hit.html();
 
         // Read on every miss, so a deploy's new asset hashes are picked up within the cache TTL
-        String html = fill(Files.readString(spaFile), tags(mode, fetch(eventId, code)));
+        Map<String, Object> link = fetch(eventId, code);
+        String html = fill(spa(), tags(mode, link == null ? Map.of() : link));
         if (cache.size() >= MAX_CACHED) cache.clear();
         cache.put(key, new Cached(Instant.now(), html));
         return html;
     }
 
+    String spa() throws IOException {
+        return Files.readString(spaFile);
+    }
+
+    /** event-service's public link lookup; null when it failed (an unknown event is a body with event: null). */
     @SuppressWarnings("unchecked")
-    private Map<String, Object> fetch(String eventId, String code) {
+    Map<String, Object> fetch(String eventId, String code) {
+        Map<String, String> query = new LinkedHashMap<>();
+        if (eventId != null) query.put("eventId", eventId);
+        if (code != null) query.put("code", code);
+        return get("/events/public/link", query);
+    }
+
+    /** GET from event-service's public API (no secret); null when it failed. */
+    @SuppressWarnings("unchecked")
+    Map<String, Object> get(String path, Map<String, String> query) {
         try {
-            UriComponentsBuilder url = UriComponentsBuilder.fromHttpUrl(apiBase + "/events/public/link");
-            if (eventId != null) url.queryParam("eventId", eventId);
-            if (code != null) url.queryParam("code", code);
+            UriComponentsBuilder url = UriComponentsBuilder.fromHttpUrl(apiBase + path);
+            query.forEach(url::queryParam);
             Map<String, Object> body = restTemplate.getForObject(url.encode().toUriString(), Map.class);
             return body == null ? Map.of() : body;
         } catch (Exception e) {
-            log.warn("Link preview lookup failed eventId={} code={}: {}", eventId, code, e.getMessage());
-            return Map.of(); // default tags
+            log.warn("Public API lookup failed {} {}: {}", path, query, e.getMessage());
+            return null;
         }
     }
 
@@ -108,23 +123,30 @@ public class LinkPreviewService {
 
     /** The shell's own title and description/og/twitter tags are replaced, then ours go in before </head>. */
     static String fill(String spa, Tags t) {
+        return fill(spa, t, meta("name", "robots", "noindex"), null);
+    }
+
+    /** extraHead goes in after our tags; body (already escaped HTML), when given, goes inside the empty React root. */
+    static String fill(String spa, Tags t, String extraHead, String body) {
         StringBuilder head = new StringBuilder()
                 .append("<title>").append(esc(t.title())).append("</title>")
                 .append(meta("name", "description", t.description()))
-                .append(meta("name", "robots", "noindex"))
                 .append(meta("property", "og:type", "website"))
                 .append(meta("property", "og:site_name", "Tandem"))
                 .append(meta("property", "og:title", t.title()))
                 .append(meta("property", "og:description", t.description()))
                 .append(meta("name", "twitter:card", t.image() == null ? "summary" : "summary_large_image"));
         if (t.image() != null) head.append(meta("property", "og:image", t.image()));
+        head.append(extraHead);
         String cleaned = spa
                 .replaceFirst("(?is)<title>.*?</title>", "")
-                .replaceAll("(?is)<meta\\s+(name=\"(description|robots)\"|property=\"og:[^\"]*\"|name=\"twitter:[^\"]*\")[^>]*>", "");
+                .replaceAll("(?is)<meta\\s+(name=\"(description|robots)\"|property=\"og:[^\"]*\"|name=\"twitter:[^\"]*\")[^>]*>", "")
+                .replaceAll("(?is)<link\\s+rel=\"canonical\"[^>]*>", "");
+        if (body != null) cleaned = cleaned.replaceFirst("<div id=\"root\"></div>", Matcher.quoteReplacement("<div id=\"root\">" + body + "</div>"));
         return cleaned.replaceFirst("(?i)</head>", Matcher.quoteReplacement(head + "</head>"));
     }
 
-    private static String meta(String attr, String name, String content) {
+    static String meta(String attr, String name, String content) {
         return "<meta " + attr + "=\"" + name + "\" content=\"" + esc(content) + "\">";
     }
 
@@ -132,7 +154,7 @@ public class LinkPreviewService {
         return s == null ? "" : s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
     }
 
-    private static String day(Map<String, Object> event) {
+    static String day(Map<String, Object> event) {
         String display = str(event.get("displayDate"));
         if (display != null) return display;
         String starts = str(event.get("startsAt"));
@@ -140,7 +162,7 @@ public class LinkPreviewService {
     }
 
     // A location that is only the city name ("mumbai") isn't an area
-    private static String area(String location, String city) {
+    static String area(String location, String city) {
         return location == null || location.equalsIgnoreCase(city) ? null : location;
     }
 
@@ -150,7 +172,7 @@ public class LinkPreviewService {
         return b.toString();
     }
 
-    private static String str(Object o) {
+    static String str(Object o) {
         return o == null || o.toString().isBlank() ? null : o.toString();
     }
 }

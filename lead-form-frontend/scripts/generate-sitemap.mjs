@@ -39,6 +39,8 @@ async function main() {
     'User-agent: *',
     'Allow: /',
     `Sitemap: ${SITE_URL}/sitemap.xml`,
+    // Event pages (/events/{city}/{slug}-{id}), built live by Spring from event-service
+    `Sitemap: ${SITE_URL}/sitemap-events.xml`,
     '',
   ].join('\n')
   const robotsPath = path.join(publicDir, 'robots.txt')

@@ -75,6 +75,8 @@ export default function App() {
         <Route path="/faq" element={<FaqPage />} />
         <Route path="/bengaluru" element={<CityPage key="bengaluru" slug="bengaluru" />} />
         <Route path="/mumbai" element={<CityPage key="mumbai" slug="mumbai" />} />
+        {/* An event's own page, indexable (SEO): Spring serves its head, JSON-LD and text; React shows the "I'm in" card */}
+        <Route path="/events/:city/:slug" element={<LinkPage />} />
 
         <Route element={<NoIndex />}>
           {/* Journey 2 (3.4): one shared link page for invites, event links and referral links.

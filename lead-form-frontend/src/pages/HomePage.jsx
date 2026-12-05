@@ -10,6 +10,7 @@ import { track } from "../lib/analytics";
 import { initialCity, SUPPORTED_CITIES } from "../lib/city";
 import { STEPS, QA, CITY_PAGES } from "../lib/faq";
 import { T, font } from "../lib/card";
+import { eventPath } from "../lib/eventPath";
 import { useCityFeed, railCards, plansCount } from "../lib/feed";
 
 
@@ -103,9 +104,10 @@ export function WeekendRail({ feed, city }) {
         <Link to={to}>Swipe them all</Link>
       </div>
       <ul className="rail ticker" ref={rail}>
-        {cards.map((c) => <li key={c.id}><RailCard c={c} to={to} /></li>)}
+        {/* Each plan opens its own page (SEO: crawlable links to every event page) */}
+        {cards.map((c) => <li key={c.id}><RailCard c={c} to={eventPath(city, c)} /></li>)}
         {/* the loop's second copy: hidden from screen readers and the tab order */}
-        {cards.length > 1 && cards.map((c) => <li key={`${c.id}-loop`} aria-hidden="true" inert><RailCard c={c} to={to} /></li>)}
+        {cards.length > 1 && cards.map((c) => <li key={`${c.id}-loop`} aria-hidden="true" inert><RailCard c={c} to={eventPath(city, c)} /></li>)}
       </ul>
     </section>
   );
