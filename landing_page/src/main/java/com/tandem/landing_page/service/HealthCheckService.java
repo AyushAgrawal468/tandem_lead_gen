@@ -122,7 +122,7 @@ public class HealthCheckService {
     private void checkAndAlert(HealthCheckLog latest) {
         if ("ok".equals(latest.getStatus())) return;
 
-        List<HealthCheckLog> recent = repository.findTop3ByServiceNameOrderByCheckedAtDesc(SERVICE_NAME);
+        List<HealthCheckLog> recent = repository.findTop3ByServiceNameOrderByCheckedAtDesc(latest.getServiceName());
         if (recent.size() < 2) return;
 
         boolean lastTwoFailed = !"ok".equals(recent.get(0).getStatus())
@@ -132,7 +132,7 @@ public class HealthCheckService {
             String time = latest.getCheckedAt().format(ALERT_FMT);
             String msg = String.format(
                     "🚨 [Tandem Alert] %s is DOWN\n\nStatus: %s\nHTTP Code: %s\nTime (IST): %s\n\nHealth check failed. Will keep alerting until service recovers.",
-                    SERVICE_NAME,
+                    latest.getServiceName(),
                     latest.getStatus(),
                     latest.getHttpCode() != null ? latest.getHttpCode() : "N/A",
                     time
